@@ -50,6 +50,22 @@ interface Summary {
     absent: number;
 }
 
+interface AbsentRow {
+    driver_id: number;
+    driver_name: string;
+    date: string;
+    day: string;
+    status: string;
+    reason: string | null;
+    recorded_at?: string | null;
+}
+interface AbsentFilters {
+    driver_id?: string | null;
+    status?: string | null;
+    drivers?: Array<{ id: number; name: string }>;
+    statuses?: Record<string, string>;
+}
+
 interface Props {
     mode: "daily" | "weekly" | "monthly" | "yearly";
     anchor: string;
@@ -57,6 +73,8 @@ interface Props {
     period_start: string;
     period_end: string;
     rows: RecapRow[];
+    absent_rows?: AbsentRow[];
+    absent_filters?: AbsentFilters;
     summary: Summary;
     office?: {
         latitude: number;
@@ -130,6 +148,7 @@ function PrintButton({
     periodEnd,
     rows,
     summary,
+    absentRows,
 }: {
     mode: Props["mode"];
     anchor: string;
@@ -138,6 +157,7 @@ function PrintButton({
     periodEnd: string;
     rows: RecapRow[];
     summary: Summary;
+    absentRows: AbsentRow[];
 }) {
     // Buka dokumen cetak khusus (print layout terpisah) berisi HANYA data
     // rekap sesuai periode terpilih — bukan seluruh tampilan halaman.
@@ -197,6 +217,24 @@ function PrintButton({
             );
             return;
         }
+
+        // Tabel Rekap Driver Tidak Hadir — satu baris per kejadian.
+        const absentRowsHtml = absentRows.length
+            ? absentRows
+                  .map(
+                      (r, i) =>
+                          `<tr>` +
+                          `<td class="center">${i + 1}</td>` +
+                          `<td class="driver">${esc(r.driver_name)}</td>` +
+                          `<td class="center">${esc(r.date)}</td>` +
+                          `<td class="center">${esc(r.day)}</td>` +
+                          `<td class="center">${esc(r.status)}</td>` +
+                          `<td>${esc(r.reason || "-")}</td>` +
+                          `<td class="center">${esc(r.recorded_at ?? "-")}</td>` +
+                          `</tr>`,
+                  )
+                  .join("")
+            : `<tr><td colspan="6" class="center empty">Tidak ada driver tidak hadir pada periode ini.</td></tr>`;
 
         printWindow.document.write(`<!DOCTYPE html>
 <html lang="id">
@@ -261,6 +299,22 @@ function PrintButton({
         <tbody>${rowsHtml}</tbody>
     </table>
 
+    <h2 style="font-size: 12pt; margin: 22px 0 8px; letter-spacing: 1px;">REKAP DRIVER TIDAK HADIR</h2>
+    <table class="data">
+        <thead>
+            <tr>
+                <th style="width:5%">No.</th>
+                <th style="width:22%">Nama Driver</th>
+                <th style="width:14%">Tanggal</th>
+                <th style="width:13%">Hari</th>
+                <th style="width:14%">Status Kehadiran</th>
+                <th>Keterangan / Alasan</th>
+                <th style="width:14%">Waktu Pencatatan</th>
+            </tr>
+        </thead>
+        <tbody>${absentRowsHtml}</tbody>
+    </table>
+
     <div class="summary">
         <table>
             <tr>
@@ -320,11 +374,19 @@ export default function AdminDriverAttendances({
     period_start,
     period_end,
     rows,
+    absent_rows,
+    absent_filters,
     summary,
     office,
 }: Props) {
     const [selectedMode, setSelectedMode] = useState<Props["mode"]>(mode);
     const [selectedAnchor, setSelectedAnchor] = useState(anchor);
+    const [absentDriverId, setAbsentDriverId] = useState(
+        absent_filters?.driver_id ?? "",
+    );
+    const [absentStatus, setAbsentStatus] = useState(
+        absent_filters?.status ?? "",
+    );
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [previewAlt, setPreviewAlt] = useState<string>("");
 
@@ -333,7 +395,26 @@ export default function AdminDriverAttendances({
         setSelectedAnchor(nextAnchor);
         router.get(
             route("admin.driver-attendances"),
-            { mode: nextMode, anchor: nextAnchor },
+            {
+                mode: nextMode,
+                anchor: nextAnchor,
+                absent_driver_id: absentDriverId || undefined,
+                absent_status: absentStatus || undefined,
+            },
+            { preserveState: true, preserveScroll: true },
+        );
+    };
+    const applyAbsentFilter = (driverId: string, status: string) => {
+        setAbsentDriverId(driverId);
+        setAbsentStatus(status);
+        router.get(
+            route("admin.driver-attendances"),
+            {
+                mode: selectedMode,
+                anchor: selectedAnchor,
+                absent_driver_id: driverId || undefined,
+                absent_status: status || undefined,
+            },
             { preserveState: true, preserveScroll: true },
         );
     };
@@ -388,6 +469,7 @@ export default function AdminDriverAttendances({
                         periodEnd={period_end}
                         rows={rows}
                         summary={summary}
+                        absentRows={absent_rows ?? []}
                     />
                 </div>
             }
@@ -395,15 +477,6 @@ export default function AdminDriverAttendances({
             {/* Kebijakan Kantor Info Box */}
             <div className="mb-6 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 text-xs text-[#1E40AF]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 font-medium">
-                        <ClockIcon className="h-4 w-4 text-[#2563EB]" />
-                        <span>
-                            Batas Masuk Tepat Waktu:{" "}
-                            <strong>
-                                {office?.cutoff_time ?? "07:30 WIB"}
-                            </strong>
-                        </span>
-                    </div>
                     <div className="flex items-center gap-2 font-medium">
                         <CalendarIcon className="h-4 w-4 text-[#2563EB]" />
                         <span>
@@ -551,6 +624,108 @@ export default function AdminDriverAttendances({
                                                 Tidak ada data
                                             </span>
                                         )}
+                                    </td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+            </div>
+
+            {/* Tabel Rekap Driver Tidak Hadir */}
+            <div className="mt-8 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#FEF2F2] px-4 py-3">
+                    <h2 className="text-sm font-bold uppercase tracking-wide text-[#B91C1C]">
+                        Rekap Driver Tidak Hadir
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <select
+                            value={absentDriverId}
+                            onChange={(e) => applyAbsentFilter(e.target.value, absentStatus)}
+                            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#334155] focus:border-[#2563EB] focus:outline-none"
+                        >
+                            <option value="">Semua Driver</option>
+                            {(absent_filters?.drivers ?? []).map((d) => (
+                                <option key={d.id} value={d.id}>
+                                    {d.name}
+                                </option>
+                            ))}
+                        </select>
+                        <select
+                            value={absentStatus}
+                            onChange={(e) => applyAbsentFilter(absentDriverId, e.target.value)}
+                            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#334155] focus:border-[#2563EB] focus:outline-none"
+                        >
+                            <option value="">Semua Status</option>
+                            {Object.entries(absent_filters?.statuses ?? {}).map(([value, label]) => (
+                                <option key={value} value={value}>
+                                    {label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+                <table className="w-full text-sm">
+                    <thead>
+                        <tr className="border-b-2 border-[#E2E8F0] bg-[#F8FAFC] text-left text-xs uppercase tracking-wide text-[#64748B]">
+                            <th className="px-4 py-3 font-semibold">No.</th>
+                            <th className="px-4 py-3 font-semibold">Nama Driver</th>
+                            <th className="px-4 py-3 font-semibold">Tanggal</th>
+                            <th className="px-4 py-3 font-semibold">Hari</th>
+                            <th className="px-4 py-3 font-semibold">Status Kehadiran</th>
+                            <th className="px-4 py-3 font-semibold">Keterangan / Alasan</th>
+                            <th className="px-4 py-3 font-semibold">Waktu Pencatatan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {(absent_rows ?? []).length === 0 ? (
+                            <tr>
+                                <td
+                                    colSpan={6}
+                                    className="px-4 py-8 text-center text-sm text-[#94A3B8]"
+                                >
+                                    Tidak ada driver tidak hadir pada periode ini.
+                                </td>
+                            </tr>
+                        ) : (
+                            (absent_rows ?? []).map((row, i) => (
+                                <tr
+                                    key={`${row.driver_id}-${row.date}-${row.status}`}
+                                    className="border-b border-[#F1F5F9] hover:bg-[#F8FAFC]"
+                                >
+                                    <td className="px-4 py-3 text-center">
+                                        {i + 1}
+                                    </td>
+                                    <td className="px-4 py-3 font-medium text-[#0F172A]">
+                                        {row.driver_name}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                        {row.date}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                        {row.day}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                        <span
+                                            className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                                                row.status === "Alpa"
+                                                    ? "bg-[#FEE2E2] text-[#DC2626]"
+                                                    : "bg-[#FEF3C7] text-[#B45309]"
+                                            }`}
+                                        >
+                                            {row.status}
+                                        </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-[#475569]">
+                                        {row.reason || "-"}
+                                    </td>
+                                    <td className="px-4 py-3 text-[#475569]">
+                                        {row.recorded_at
+                                            ? new Date(row.recorded_at.replace(" ", "T")).toLocaleString("id-ID", {
+                                                  dateStyle: "short",
+                                                  timeStyle: "short",
+                                              })
+                                            : "-"}
                                     </td>
                                 </tr>
                             ))

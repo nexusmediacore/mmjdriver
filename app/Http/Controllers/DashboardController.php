@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BodTrip;
 use App\Models\Department;
 use App\Models\Driver;
 use App\Models\DriverAttendance;
+use App\Models\TripAssignment;
 use App\Models\TripRequest;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -37,6 +39,7 @@ class DashboardController extends Controller
                     'completed_trips' => TripRequest::where('status', 'COMPLETED')->count(),
                     'trips_this_month' => TripRequest::whereMonth('created_at', Carbon::now()->month)->count(),
                 ],
+                'trip_bod_count' => BodTrip::count(),
                 'trip_scale' => $this->getTripScaleData(),
                 'driver_duration' => $this->getDriverDurationData(),
             ]),
@@ -102,6 +105,8 @@ class DashboardController extends Controller
                     ]),
             ]),
             'DRIVER' => Inertia::render('Driver/Dashboard', [
+                'stats' => $this->getDriverStats($user),
+                'assignments' => $this->getDriverAssignments($user),
                 'driver' => $this->getDriverData($user),
                 'active_task' => $this->getActiveDriverTask($user),
                 'next_task' => $this->getNextDriverTask($user),
@@ -151,6 +156,83 @@ class DashboardController extends Controller
             ])->values();
 
         return $durationByDriver->toArray();
+    }
+
+    /**
+     * Status trip yang dihitung sebagai TUGAS AKTIF driver.
+     * Ditolak / selesai / dibatalkan tidak dihitung.
+     *
+     * @return array<int, string>
+     */
+    public static function activeTaskStatuses(): array
+    {
+        return [
+            TripRequest::STATUS_DRIVER_ASSIGNED,   // Menunggu Konfirmasi
+            TripRequest::STATUS_DRIVER_ACCEPTED,   // Diterima
+            TripRequest::STATUS_READY_TO_DEPART,   // Diterima
+            TripRequest::STATUS_ON_TRIP,           // Sedang Berlangsung
+            TripRequest::STATUS_COMPLETION_SUBMITTED, // Sedang Berlangsung (menunggu approval)
+        ];
+    }
+
+    /**
+     * Statistik tugas driver: hitungan TIDAK GANDA antara trip status dan
+     * driver assignment. Sumber: assignment aktif driver (role MAIN) yang
+     * masih ada pada assigned_driver_id trip — sehingga ketika Superadmin
+     * mengganti driver, tugas otomatis berpindah ke dashboard driver baru.
+     */
+    protected function getDriverStats($user): array
+    {
+        $driver = $user->driver;
+        if (! $driver) {
+            return ['assigned_trips' => 0, 'active_trip' => false, 'completed_trips' => 0];
+        }
+
+        // Tugas aktif: trip milik driver SAAT INI (assigned_driver_id) yang
+        // assignment-nya belum ditolak dan trip masih berjalan.
+        $activeTaskIds = TripRequest::query()
+            ->where('assigned_driver_id', $driver->id)
+            ->whereIn('status', self::activeTaskStatuses())
+            ->whereDoesntHave('assignments', fn ($q) => $q
+                ->where('driver_id', $driver->id)
+                ->where('role', TripAssignment::ROLE_MAIN)
+                ->where('driver_response', TripAssignment::RESPONSE_REJECTED))
+            ->pluck('id');
+
+        return [
+            'assigned_trips' => $activeTaskIds->count(),
+            'active_trip' => TripRequest::whereKey($activeTaskIds)
+                ->whereIn('status', [TripRequest::STATUS_ON_TRIP, TripRequest::STATUS_READY_TO_DEPART])
+                ->exists(),
+            'completed_trips' => TripRequest::where('assigned_driver_id', $driver->id)
+                ->where('status', TripRequest::STATUS_COMPLETED)
+                ->count(),
+        ];
+    }
+
+    /**
+     * Daftar tugas driver pada dashboard — hanya trip miliknya sendiri.
+     */
+    protected function getDriverAssignments($user): array
+    {
+        $driver = $user->driver;
+        if (! $driver) {
+            return [];
+        }
+
+        return TripRequest::with('vehicle')
+            ->where('assigned_driver_id', $driver->id)
+            ->whereIn('status', self::activeTaskStatuses())
+            ->orderBy('departure_time')
+            ->get()
+            ->map(fn (TripRequest $t) => [
+                'id' => $t->id,
+                'trip_number' => $t->trip_number,
+                'destination' => $t->destination,
+                'departure_time' => $t->departure_time,
+                'status' => $t->status,
+                'bod_link' => $t->bod_link,
+            ])->values()->all();
     }
 
     protected function getDriverData($user): ?array

@@ -163,6 +163,15 @@ class AttendanceController extends Controller
 
         $rows = $recapService->rows($mode, $anchor);
         $summary = $recapService->summary($mode, $anchor);
+        // Filter tabel Tidak Hadir: driver tertentu / status kehadiran.
+        $absentDriverId = $request->query('absent_driver_id');
+        $absentStatus = $request->query('absent_status');
+        $absentRows = $recapService->absentRows(
+            $mode,
+            $anchor,
+            $absentDriverId !== null && $absentDriverId !== '' ? (int) $absentDriverId : null,
+            $absentStatus
+        );
 
         return Inertia::render('Admin/DriverAttendances', [
             'mode' => $mode,
@@ -171,6 +180,16 @@ class AttendanceController extends Controller
             'period_start' => $start->toDateString(),
             'period_end' => $end->toDateString(),
             'rows' => $rows,
+            'absent_rows' => $absentRows,
+            'absent_filters' => [
+                'driver_id' => $absentDriverId,
+                'status' => $absentStatus,
+                'drivers' => Driver::with('user')->orderBy('id')->get()->map(fn (Driver $d) => [
+                    'id' => $d->id,
+                    'name' => $d->user?->name ?? '-',
+                ])->all(),
+                'statuses' => AttendanceRecapService::absentStatuses(),
+            ],
             'summary' => [
                 'total_drivers' => $summary['total_drivers'],
                 'present' => $summary['present'],

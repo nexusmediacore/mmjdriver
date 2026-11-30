@@ -11,6 +11,7 @@ use App\Models\TripRequest;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Notifications\DriverAssigned;
+use App\Notifications\DriverRejectedAssignment;
 use App\Notifications\TripApproved;
 use App\Notifications\TripCompletionApproved;
 use App\Notifications\TripCreatedNotification;
@@ -408,13 +409,19 @@ class TripService
      */
     public function notifySuperadminOnTripCreation(TripRequest $trip): void
     {
-        $superadmins = User::whereHas('role', function ($q) {
-            $q->whereIn('name', ['SUPERADMIN']);
-        })->get();
+        // Request baru: Superadmin (persetujuan) + Dispatcher (penugasan
+        // driver yang dibutuhkan) sesuai tanggung jawab masing-masing.
+        NotificationRecipientService::operationsTeam()
+            ->each(fn ($recipient) => $recipient->notify(new TripCreatedNotification($trip)));
 
-        foreach ($superadmins as $superadmin) {
-            $superadmin->notify(new TripCreatedNotification($trip));
-        }
+        // Web Push native (Chrome/Edge/dst) — perangkat yang berlangganan.
+        NotificationRecipientService::pushAll(
+            NotificationRecipientService::operationsTeam(),
+            'Request Perjalanan Baru',
+            ($trip->requestor?->name ?? 'Pemohon').': '.($trip->destination ?? '-').', '
+                .optional($trip->departure_time)->format('d M Y H.i').' WIB — Menunggu tindakan.',
+            '/trips/'.$trip->id,
+        );
     }
 
     /**
@@ -536,6 +543,11 @@ class TripService
 
         // Send notification to requestor
         $trip->requestor->notify(new TripApproved($trip));
+        // Dispatcher perlu tahu trip siap ditugaskan (perlu tindakan).
+        if ($trip->status === TripRequest::STATUS_WAITING_DRIVER) {
+            NotificationRecipientService::dispatchers()
+                ->each(fn ($dispatcher) => $dispatcher->notify(new TripCreatedNotification($trip)));
+        }
 
         AuditLog::create([
             'user_id' => $user->id,
@@ -638,6 +650,7 @@ class TripService
             $this->syncDriverStatus($driver, $this->driverStatusAfterAssignment($trip), 'STANDBY', $user);
 
             $driver->user->notify(new DriverAssigned($trip));
+            $this->pushAssignmentToDriver($trip, $driver->user);
 
             AuditLog::create([
                 'user_id' => $user->id,
@@ -692,7 +705,13 @@ class TripService
      */
     protected function buildBodTripMessage(TripRequest $trip, Driver $driver): string
     {
-        $fmt = fn ($value) => $value ? Carbon::parse($value)->timezone(config('app.timezone_display', 'Asia/Jakarta'))->format('d M Y H:i') : '-';
+        // departure_time disimpan sebagai waktu LOKAL WIB (cast string).
+        // Parse eksplisit di Asia/Jakarta TANPA konversi — memanggil
+        // ->timezone('Asia/Jakarta') pada app.timezone=UTC menggeser jam +7
+        // (bug 07:00 tampil 14:00 di pesan WhatsApp driver).
+        $fmt = fn ($value) => $value
+            ? Carbon::parse($value, 'Asia/Jakarta')->format('d M Y H.i').' WIB'
+            : '-';
 
         $message = "━━━━━━━━━━━━━━━━━━━━━\n"
             ."*TUGASAN TRIP (BOD)*\n"
@@ -830,6 +849,7 @@ class TripService
             // Send notification to setiap driver yang ditugaskan
             foreach ($this->assignedDriverUsers($trip, $driver, $supportDrivers) as $driverUser) {
                 $driverUser->notify(new DriverAssigned($trip));
+                $this->pushAssignmentToDriver($trip, $driverUser);
             }
 
             AuditLog::create([
@@ -1118,6 +1138,22 @@ class TripService
                     'user_agent' => request()->userAgent(),
                 ]);
 
+                // Superadmin + Dispatcher mendapat notifikasi bahwa driver
+                // menolak penugasan sehingga dapat mengganti driver pada
+                // Trip Request yang sama (tindak lanjut operasional).
+                NotificationRecipientService::operationsTeam()
+                    ->each(fn ($recipient) => $recipient->notify(
+                        new DriverRejectedAssignment($trip, $driver->user?->name, $reason)
+                    ));
+
+                // Web Push native: penolakan butuh tindak lanjut operasional.
+                NotificationRecipientService::pushAll(
+                    NotificationRecipientService::operationsTeam(),
+                    'Driver Menolak Penugasan',
+                    ($driver->user?->name ?? 'Driver')." menolak {$trip->trip_number}. Perlu penggantian driver.",
+                    '/trips/'.$trip->id,
+                );
+
                 return $trip->fresh();
             }
 
@@ -1154,6 +1190,123 @@ class TripService
             }
 
             throw new \Exception('Aksi tidak valid.');
+        });
+    }
+
+    /**
+     * Penggantian driver pada Trip Request yang sama (Reassign Driver).
+     *
+     * Trip tetap memakai ID yang sama — TIDAK perlu membuat Trip Request baru.
+     * Riwayat penugasan lama TIDAK dihapus: setiap pergantian menambah baris
+     * baru pada trip_assignments + audit log, lama tetap tersimpan.
+     *
+     * Di dalam satu DB transaction agar tidak terjadi penugasan ganda.
+     */
+    public function reassignDriver(TripRequest $trip, $user, int $driverId, int $vehicleId): TripRequest
+    {
+        if (! in_array($user->role?->name, ['SUPERADMIN', 'ADMIN'], true)) {
+            throw new \Exception('Hanya SuperAdmin / Admin yang dapat mengganti driver.');
+        }
+        if (! in_array($trip->status, [TripRequest::STATUS_DRIVER_REJECTED, TripRequest::STATUS_WAITING_DRIVER], true)) {
+            throw new \Exception('Penggantian driver hanya untuk trip yang ditolak driver / menunggu driver.');
+        }
+
+        return DB::transaction(function () use ($trip, $user, $driverId, $vehicleId) {
+            $trip = TripRequest::whereKey($trip->getKey())->lockForUpdate()->firstOrFail();
+            $previousDriverId = $trip->assigned_driver_id;
+            $driver = Driver::with('user')->findOrFail($driverId);
+            $vehicle = Vehicle::findOrFail($vehicleId);
+
+            // Driver yang MENOLAK tidak boleh otomatis mendapat penugasan ulang.
+            if ((int) $driverId === (int) $previousDriverId) {
+                throw new \Exception('Driver yang sama tidak dapat ditugaskan ulang pada trip ini.');
+            }
+            if ($driver->isInactive()) {
+                $label = Driver::statusLabels()[$driver->status] ?? $driver->status;
+                throw new \Exception("Driver berstatus {$label} dan tidak dapat ditugaskan.");
+            }
+            if (! $driver->allowedVehicles()->whereKey($vehicle->id)->exists()) {
+                throw new \Exception('Driver tidak diizinkan menggunakan kendaraan ini.');
+            }
+            $this->validateDriverAvailability($driver, $trip);
+            $this->validateVehicleAvailability($vehicle, $trip);
+            if (in_array($vehicle->status, ['MAINTENANCE', 'OUT_OF_SERVICE', 'ON_TRIP'])) {
+                throw new \Exception('Kendaraan tidak tersedia untuk ditugaskan.');
+            }
+            if ($trip->requires_loading_assistance && ! $driver->willing_to_load) {
+                throw new \Exception('Driver tidak bersedia membantu loading. Pilih driver lain yang bersedia.');
+            }
+
+            $oldStatus = $trip->status;
+
+            // Status penugasan baru: Menunggu Konfirmasi driver baru.
+            $trip->update([
+                'status' => TripRequest::STATUS_DRIVER_ASSIGNED,
+                'assigned_driver_id' => $driver->id,
+                'assigned_vehicle_id' => $vehicle->id,
+                'updated_by' => $user->id,
+            ]);
+            $this->logStatus($trip, $oldStatus, TripRequest::STATUS_DRIVER_ASSIGNED, $user);
+
+            // Riwayat penugasan lama tetap tersimpan (tidak dihapus / ditimpa).
+            // Driver lama yang menolak ditandai eksplisit supaya tidak pernah
+            // otomatis mendapat penugasan ulang pada trip ini.
+            $trip->assignments()
+                ->where('role', TripAssignment::ROLE_MAIN)
+                ->where('driver_id', $previousDriverId)
+                ->get()
+                ->each(function (TripAssignment $assignment) {
+                    if ($assignment->driver_response === TripAssignment::RESPONSE_PENDING) {
+                        $assignment->update([
+                            'driver_response' => TripAssignment::RESPONSE_REJECTED,
+                            'driver_rejection_reason' => $assignment->driver_rejection_reason ?: 'Diganti oleh SuperAdmin.',
+                        ]);
+                    }
+                });
+
+            // Penugasan BARU untuk driver pengganti.
+            $trip->assignments()->create([
+                'driver_id' => $driver->id,
+                'vehicle_id' => $vehicle->id,
+                'role' => TripAssignment::ROLE_MAIN,
+                'assigned_by' => $user->id,
+                'assigned_at' => now(),
+                'driver_response' => TripAssignment::RESPONSE_PENDING,
+            ]);
+
+            $vehicle->update(['status' => 'ASSIGNED']);
+            $this->syncDriverStatus($driver, $this->driverStatusAfterAssignment($trip), 'STANDBY', $user);
+
+            // Notifikasi penugasan ke driver baru.
+            $driver->user?->notify(new DriverAssigned($trip));
+            if ($driver->user) {
+                $this->pushAssignmentToDriver($trip, $driver->user);
+            }
+
+            // Riwayat pergantian driver dicatat pada audit log (append-only).
+            AuditLog::create([
+                'user_id' => $user->id,
+                'action' => 'REASSIGN_DRIVER',
+                'module' => 'TripRequest',
+                'record_type' => 'TripRequest',
+                'record_id' => $trip->id,
+                'old_value' => json_encode([
+                    'driver_id' => $previousDriverId,
+                    'vehicle_id' => $trip->getOriginal('assigned_vehicle_id'),
+                    'status' => $oldStatus,
+                ]),
+                'new_value' => json_encode([
+                    'driver_id' => $driver->id,
+                    'driver_name' => $driver->user?->name,
+                    'vehicle_id' => $vehicle->id,
+                    'reassigned_at' => now()->toDateTimeString(),
+                    'reassigned_by' => $user->name,
+                ]),
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+
+            return $trip->fresh();
         });
     }
 
@@ -1391,5 +1544,22 @@ class TripService
         if ($user) {
             $this->logDriverStatus($driver, $fromStatus, $status, $user);
         }
+    }
+
+    /**
+     * Kirim Web Push native ke driver yang ditugaskan.
+     */
+    protected function pushAssignmentToDriver(TripRequest $trip, User $driverUser): void
+    {
+        $departureLabel = $trip->departure_time
+            ? Carbon::parse($trip->departure_time)->format('d M Y H.i').' WIB'
+            : '-';
+
+        NotificationRecipientService::pushAll(
+            collect([$driverUser]),
+            'Penugasan Perjalanan Baru',
+            "Anda ditugaskan pada {$trip->trip_number}: {$trip->destination}, {$departureLabel}.",
+            '/trips/'.$trip->id,
+        );
     }
 }

@@ -2,9 +2,13 @@
 
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\BeritaAcaraController;
+use App\Http\Controllers\BodTripController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DriverPerformanceController;
+use App\Http\Controllers\NotificationCenterController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SectionController;
 use App\Http\Controllers\TripController;
@@ -39,6 +43,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/trips/{trip}/reject', [TripController::class, 'reject'])->name('trips.reject');
     Route::post('/trips/{trip}/assign-driver', [TripController::class, 'assignDriver'])->name('trips.assign-driver');
     Route::post('/trips/{trip}/driver-response', [TripController::class, 'driverResponse'])->name('trips.driver-response');
+    // Penggantian driver pada Trip Request yang sama (driver menolak / menunggu driver)
+    Route::post('/trips/{trip}/reassign-driver', [TripController::class, 'reassignDriver'])->name('trips.reassign-driver');
     Route::post('/trips/{trip}/start', [TripController::class, 'startTrip'])->name('trips.start');
 
     // Persetujuan Superadmin untuk driver bantu muat (muat barang)
@@ -51,6 +57,12 @@ Route::middleware('auth')->group(function () {
     // Berita Acara Routes
     Route::post('/trips/{trip}/berita-acara', [BeritaAcaraController::class, 'generate'])->name('trips.berita-acara.generate');
     Route::get('/trips/{trip}/berita-acara/pdf', [BeritaAcaraController::class, 'download'])->name('trips.berita-acara.pdf');
+
+    // Pencatatan Trip Board of Director (BOD) — alur sederhana tanpa approval.
+    // Hanya Admin / Superadmin (validasi di backend pada controller).
+    Route::get('/admin/bod-trips', [BodTripController::class, 'index'])->name('admin.bod-trips');
+    Route::post('/admin/bod-trips', [BodTripController::class, 'store'])->name('admin.bod-trips.store');
+    Route::put('/admin/bod-trips/{bodTrip}/status', [BodTripController::class, 'updateStatus'])->name('admin.bod-trips.status');
 
     // Report Routes
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
@@ -92,6 +104,9 @@ Route::middleware('auth')->group(function () {
 
     // Rekap & monitoring absensi driver (dengan foto selfie)
     Route::get('/admin/driver-attendances', [AttendanceController::class, 'index'])->name('admin.driver-attendances');
+    // Dashboard kinerja driver (grafik berbasis data aktual)
+    Route::get('/admin/driver-performance', [DriverPerformanceController::class, 'index'])
+        ->name('admin.driver-performance');
     Route::get('/admin/driver-attendances/{attendance}/photo', [AttendanceController::class, 'photo'])->name('admin.driver-attendances.photo');
     Route::get('/dispatcher/driver-attendances', [AttendanceController::class, 'index'])->name('dispatcher.driver-attendances');
     Route::get('/admin/settings', [SectionController::class, 'settings'])->name('admin.settings');
@@ -115,7 +130,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/driver/attendance/{attendance}/photo/{type}', [AttendanceController::class, 'photo'])->name('driver.attendance.photo');
 
     // Notifikasi dalam aplikasi (lonceng di topbar)
-    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::get('/notifications', [NotificationCenterController::class, 'index'])->name('notifications.index');
+
+    // Web Push (notifikasi native browser: Chrome / Edge / lainnya).
+    Route::get('/push/vapid-key', [PushSubscriptionController::class, 'vapidKey'])->name('push.vapid-key');
+    Route::get('/push/devices', [PushSubscriptionController::class, 'devices'])->name('push.devices');
+    Route::post('/push/subscribe', [PushSubscriptionController::class, 'subscribe'])->name('push.subscribe');
+    Route::post('/push/unsubscribe', [PushSubscriptionController::class, 'unsubscribe'])->name('push.unsubscribe');
+    Route::post('/push/activate', [PushSubscriptionController::class, 'activate'])->name('push.activate');
     Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
 });

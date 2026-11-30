@@ -37,11 +37,11 @@ class DriverAttendanceService
 
     /**
      * Batas jam masuk tepat waktu (WIB / Asia/Jakarta).
-     * Lewat dari pukul 07:30 WIB dinyatakan telat.
+     * Lewat dari pukul 08:00 WIB dinyatakan telat.
      */
-    public const CUTOFF_HOUR = 7;
+    public const CUTOFF_HOUR = 8;
 
-    public const CUTOFF_MINUTE = 45;
+    public const CUTOFF_MINUTE = 0;
 
     public const TIMEZONE = 'Asia/Jakarta';
 
@@ -96,7 +96,7 @@ class DriverAttendanceService
     }
 
     /**
-     * Tentukan apakah waktu absensi masuk terhitung terlambat (lewat 07:45 WIB).
+     * Tentukan apakah waktu absensi masuk terhitung terlambat (lewat 08:00 WIB).
      *
      * @return array{is_late: bool, lateness_minutes: int}
      */

@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import PageHeader from '@/Components/UI/PageHeader';
 import StatCard from '@/Components/UI/StatCard';
 import Panel from '@/Components/UI/Panel';
-import { UserGroupIcon, TruckIcon, BuildingOfficeIcon, ChartBarIcon, UsersIcon } from '@heroicons/react/24/outline';
+import { UserGroupIcon, TruckIcon, BuildingOfficeIcon, ChartBarIcon, UsersIcon, BriefcaseIcon } from '@heroicons/react/24/outline';
 import ChartCard from '@/Components/ChartCard';
 
 interface DashboardProps {
@@ -19,9 +19,10 @@ interface DashboardProps {
     };
     trip_scale?: Array<{ department: string; count: number }>;
     driver_duration?: Array<{ driver: string; avg_duration_hours: number; total_trips: number }>;
+    trip_bod_count?: number;
 }
 
-export default function AdminDashboard({ stats, trip_scale, driver_duration }: DashboardProps) {
+export default function AdminDashboard({ stats, trip_scale, driver_duration, trip_bod_count }: DashboardProps & { trip_bod_count?: number }) {
     const s = stats ?? {
         total_users: 0,
         total_drivers: 0,
@@ -34,6 +35,7 @@ export default function AdminDashboard({ stats, trip_scale, driver_duration }: D
     };
 
     const today = new Date().toLocaleDateString('id-ID', { dateStyle: 'full' });
+    const tripBodCount = trip_bod_count ?? 0;
 
     return (
         <AuthenticatedLayout header="Admin Dashboard">
@@ -64,6 +66,8 @@ export default function AdminDashboard({ stats, trip_scale, driver_duration }: D
                         <StatCard tone="green" className="mmx-d2" title="Total Drivers" value={s.total_drivers} href={route('admin.drivers')} linkLabel="Kelola Driver" icon={<TruckIcon className="h-5 w-5" />} />
                         <StatCard tone="purple" className="mmx-d3" title="Total Vehicles" value={s.total_vehicles} href={route('admin.vehicles')} linkLabel="Kelola Kendaraan" icon={<UsersIcon className="h-5 w-5" />} />
                         <StatCard tone="amber" className="mmx-d4" title="Departments" value={s.total_departments} href={route('admin.departments')} linkLabel="Kelola Departemen" icon={<BuildingOfficeIcon className="h-5 w-5" />} />
+                        <StatCard tone="sky" title="Kinerja Driver" value="Grafik" href={route('admin.driver-performance')} linkLabel="Lihat Analitik" hint="Statistik kinerja berbasis data aktual" icon={<ChartBarIcon className="h-5 w-5" />} />
+                        <StatCard tone="purple" title="Trip BOD" value={tripBodCount} href={route('admin.bod-trips')} linkLabel="Trip Board of Director" hint="Pencatatan keberangkatan BOD" icon={<BriefcaseIcon className="h-5 w-5" />} />
                     </div>
 
                     <div className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">

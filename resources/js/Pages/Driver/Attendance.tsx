@@ -514,7 +514,7 @@ export default function DriverAttendance({ driver, today, history, office }: Pro
                             <div className="flex items-start gap-2">
                                 <ClockIcon className="mt-0.5 h-4 w-4 text-[#2563EB] flex-shrink-0" />
                                 <div>
-                                    <span className="font-semibold text-[#0F172A]">Batas Masuk Tepat Waktu:</span> Pukul 07:45 WIB. Lewat dari pukul 07:45 WIB dinyatakan <strong>TERLAMBAT</strong>.
+                                    <span className="font-semibold text-[#0F172A]">Batas Masuk Tepat Waktu:</span> Pukul 08:00 WIB. Lewat dari pukul 08:00 WIB dinyatakan <strong>TERLAMBAT</strong>.
                                 </div>
                             </div>
                             <div className="flex items-start gap-2">

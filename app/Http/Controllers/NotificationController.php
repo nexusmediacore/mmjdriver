@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 class NotificationController extends Controller
 {
     /**
-     * Daftar notifikasi user yang sedang login (untuk dropdown lonceng).
+     * Daftar notifikasi user yang sedang login (JSON, dipakai polling ringan).
      */
     public function index(Request $request): JsonResponse
     {

@@ -21,40 +21,64 @@ class CargoTripEditTest extends TestCase
         $this->seed();
     }
 
-    protected function cargoTrip(): TripRequest
+    protected function superadmin(): User
     {
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
-        $purchasingId = Department::where('name', 'like', '%Purchasing%')->value('id')
+        return User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
+    }
+
+    protected function purchasingDepartmentId(): int
+    {
+        $id = Department::where('name', 'like', '%Purchasing%')->value('id')
             ?? Department::where('code', '!=', 'BOD')->value('id');
 
-        return (new TripService)->createTrip([
+        $this->assertNotNull($id, 'Seeder harus membuat department Purchasing.');
+
+        return $id;
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    protected function cargoPayload(array $overrides = []): array
+    {
+        return array_merge([
             'request_type' => 'CARGO_PICKUP',
-            'department_id' => $purchasingId,
-            'cargo_pickup_location' => 'Gudang Lama',
-            'cargo_description' => '5 dus dokumen',
+            'department_id' => $this->purchasingDepartmentId(),
+            'cargo_pickup_location' => 'Gudang Baru',
+            'cargo_description' => 'Barang',
             'destination' => 'Kantor Pusat',
             'purpose' => 'Muat barang lama',
             'passenger_count' => 1,
             'requires_loading_assistance' => true,
             'priority' => 'NORMAL',
-        ], $superadmin);
+        ], $overrides);
+    }
+
+    protected function cargoTrip(): TripRequest
+    {
+        return (new TripService)->createTrip([
+            'request_type' => 'CARGO_PICKUP',
+            'department_id' => $this->purchasingDepartmentId(),
+            'destination' => 'Kantor Pusat',
+            'purpose' => 'Muat barang lama',
+            'cargo_pickup_location' => 'Gudang Lama',
+            'cargo_description' => '5 dus dokumen',
+        ], $this->superadmin());
     }
 
     public function test_cargo_edit_without_purpose_is_saved(): void
     {
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
+        $superadmin = $this->superadmin();
         $trip = $this->cargoTrip();
 
         // Payload persis seperti frontend muat barang: TIDAK mengirim "purpose".
-        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), [
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $trip->department_id,
+        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), $this->cargoPayload([
             'cargo_pickup_location' => 'Gudang Baru',
             'cargo_description' => '8 karung barang',
             'destination' => 'Kantor Cabang',
-            'passenger_count' => 1,
-            'requires_loading_assistance' => true,
-        ]);
+            'purpose' => null,
+        ]));
 
         $response->assertRedirect(route('trips.show', $trip));
 
@@ -68,16 +92,14 @@ class CargoTripEditTest extends TestCase
 
     public function test_cargo_edit_validates_required_cargo_fields(): void
     {
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
+        $superadmin = $this->superadmin();
         $trip = $this->cargoTrip();
 
-        $response = $this->actingAs($superadmin)->from(route('trips.edit', $trip))->put(route('trips.update', $trip), [
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $trip->department_id,
+        $response = $this->actingAs($superadmin)->from(route('trips.edit', $trip))->put(route('trips.update', $trip), $this->cargoPayload([
             'cargo_pickup_location' => '',
             'cargo_description' => '',
-            'passenger_count' => 1,
-        ]);
+            'requires_loading_assistance' => false,
+        ]));
 
         $response->assertSessionHasErrors(['cargo_pickup_location', 'cargo_description']);
     }
@@ -86,22 +108,16 @@ class CargoTripEditTest extends TestCase
     {
         // Superadmin mengedit trip DRAFT dan menentukan supir mana yang
         // diperbolehkan ikut muat — penugasan tersimpan, status tetap DRAFT.
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
+        $superadmin = $this->superadmin();
         $trip = $this->cargoTrip();
         $this->assertSame(TripRequest::STATUS_DRAFT, $trip->status);
 
         $driverA = Driver::firstOrFail();
         $driverB = Driver::where('id', '!=', $driverA->id)->firstOrFail();
 
-        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), [
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $trip->department_id,
-            'cargo_pickup_location' => 'Gudang Baru',
-            'cargo_description' => 'Barang',
-            'passenger_count' => 1,
-            'requires_loading_assistance' => true,
+        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), $this->cargoPayload([
             'loading_support_driver_ids' => [$driverA->id, $driverB->id],
-        ]);
+        ]));
 
         $response->assertRedirect(route('trips.show', $trip));
 
@@ -124,20 +140,14 @@ class CargoTripEditTest extends TestCase
     public function test_cargo_edit_saves_loading_support_drivers(): void
     {
         // Muat barang: pemohon bisa memilih supir siapa saja yang ikut muat.
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
+        $superadmin = $this->superadmin();
         $trip = $this->cargoTrip();
 
         $standbyDriver = Driver::firstOrFail();
 
-        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), [
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $trip->department_id,
-            'cargo_pickup_location' => 'Gudang Baru',
-            'cargo_description' => 'Barang',
-            'passenger_count' => 1,
-            'requires_loading_assistance' => true,
+        $response = $this->actingAs($superadmin)->put(route('trips.update', $trip), $this->cargoPayload([
             'loading_support_driver_ids' => [$standbyDriver->id],
-        ]);
+        ]));
 
         $response->assertRedirect(route('trips.show', $trip));
 
@@ -151,8 +161,12 @@ class CargoTripEditTest extends TestCase
     public function test_cargo_trip_never_enters_waiting_driver_status(): void
     {
         // Muat barang: alur approval TIDAK berakhir di WAITING_DRIVER.
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
-        $trip = $this->cargoTrip();
+        $superadmin = $this->superadmin();
+        $driver = Driver::firstOrFail();
+
+        $trip = (new TripService)->createTrip($this->cargoPayload([
+            'loading_support_driver_ids' => [$driver->id],
+        ]), $superadmin);
 
         $this->actingAs($superadmin)->post(route('trips.submit', $trip));
         $this->actingAs($superadmin)->post(route('trips.approve', $trip), [
@@ -163,28 +177,28 @@ class CargoTripEditTest extends TestCase
         $trip->refresh();
         $this->assertNotSame(TripRequest::STATUS_WAITING_DRIVER, $trip->status);
         $this->assertSame(TripRequest::STATUS_APPROVED, $trip->status);
+
+        // Assignment loading support tidak ikut hilang setelah approval.
+        $this->assertDatabaseHas('trip_assignments', [
+            'trip_request_id' => $trip->id,
+            'driver_id' => $driver->id,
+            'role' => TripAssignment::ROLE_LOADING_SUPPORT,
+        ]);
     }
 
     public function test_cargo_trip_with_any_driver_saves_successfully(): void
     {
         // Pemohon bisa memilih supir siapa saja yang ikut muat.
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
-        $purchasingId = Department::where('name', 'like', '%Purchasing%')->value('id')
-            ?? Department::where('code', '!=', 'BOD')->value('id');
+        $superadmin = $this->superadmin();
         $driver = Driver::firstOrFail();
 
-        $trip = (new TripService)->createTrip([
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $purchasingId,
+        $trip = (new TripService)->createTrip($this->cargoPayload([
             'cargo_pickup_location' => 'Gudang',
-            'cargo_description' => 'Barang',
             'destination' => 'Kantor',
-            'passenger_count' => 1,
-            'requires_loading_assistance' => true,
+            'purpose' => null,
             'notes' => 'Instruksi muat pagi',
             'loading_support_driver_ids' => [$driver->id],
-            'priority' => 'NORMAL',
-        ], $superadmin);
+        ]), $superadmin);
 
         $this->assertDatabaseHas('trip_assignments', [
             'trip_request_id' => $trip->id,
@@ -196,20 +210,15 @@ class CargoTripEditTest extends TestCase
 
     public function test_cargo_trip_saved_with_or_without_driver(): void
     {
-        $superadmin = User::whereHas('role', fn ($q) => $q->where('name', 'SUPERADMIN'))->firstOrFail();
-        $purchasingId = Department::where('name', 'like', '%Purchasing%')->value('id')
-            ?? Department::where('code', '!=', 'BOD')->value('id');
+        $superadmin = $this->superadmin();
 
-        $trip = (new TripService)->createTrip([
-            'request_type' => 'CARGO_PICKUP',
-            'department_id' => $purchasingId,
+        $trip = (new TripService)->createTrip($this->cargoPayload([
             'cargo_pickup_location' => 'Gudang',
-            'cargo_description' => 'Barang',
             'destination' => 'Kantor',
-            'passenger_count' => 1,
+            'purpose' => null,
+            'requires_loading_assistance' => false,
             'notes' => 'Tanpa driver',
-            'priority' => 'NORMAL',
-        ], $superadmin);
+        ]), $superadmin);
 
         $this->assertNull($trip->assigned_driver_id);
         $this->assertSame('Tanpa driver', $trip->notes);

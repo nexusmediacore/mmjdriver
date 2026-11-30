@@ -29,5 +29,8 @@ Thumbs.db
 /mobile/
 /live_backup/
 /live_backup_nov25/
+/live_backup_dec01/
+/driver-dispatch/
+.rnd
 deploy-domainesia.mjs
 test-output.txt

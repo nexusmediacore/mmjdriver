@@ -177,7 +177,8 @@ export default function TripsIndex({ trips, sort_by = 'created_at', sort_dir = '
                                         <td><RequestTypeBadge type={trip.request_type} /></td>
                                         <td className="max-w-[220px] truncate text-[#334155]">{trip.destination}</td>
                                         <td className="text-[#64748B]">{trip.requestor?.name || '-'}</td>
-                                        <td className="text-[#64748B]">{trip.departure_time ? new Date(trip.departure_time.replace(' ', 'T')).toLocaleDateString('id-ID') : '-'}</td>
+                                        {/* Waktu lokal WIB tanpa konversi zona — tampilkan apa adanya */}
+                                        <td className="text-[#64748B]">{trip.departure_time ? trip.departure_time.slice(0, 10).split('-').reverse().join('/') : '-'}</td>
                                         <td><StatusBadge status={trip.status} /></td>
                                         <td>
                                             <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${priorityStyles[trip.priority] ?? priorityStyles.NORMAL}`}>

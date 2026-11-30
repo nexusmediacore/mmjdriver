@@ -65,7 +65,10 @@ return [
     |
     */
 
-    'timezone' => 'UTC',
+    // Timezone aplikasi: Asia/Jakarta (WIB) — dipakai konsisten untuk
+    // penyimpanan, format tampilan, pesan WhatsApp, absensi, dan notifikasi
+    // sehingga jam tidak bergeser antara input / database / WA.
+    'timezone' => 'Asia/Jakarta',
 
     /*
     |--------------------------------------------------------------------------

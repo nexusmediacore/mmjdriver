@@ -331,12 +331,12 @@ class DriverAttendanceTest extends TestCase
         imagedestroy($verified);
     }
 
-    public function test_clock_in_after_07_45_wib_is_marked_as_late(): void
+    public function test_clock_in_after_08_00_wib_is_marked_as_late(): void
     {
         $driver = $this->driver();
 
-        // 08:15:00 WIB (lewat dari 07:45 WIB -> 30 menit terlambat)
-        Carbon::setTestNow(Carbon::parse('2026-11-16 08:15:00', 'Asia/Jakarta'));
+        // 08:30:00 WIB (lewat dari 08:00 WIB -> 30 menit terlambat)
+        Carbon::setTestNow(Carbon::parse('2026-11-16 08:30:00', 'Asia/Jakarta'));
 
         $response = $this->actingAs($driver->user)->post(route('driver.attendance.clock-in'), [
             'photo' => $this->selfie(),
@@ -352,12 +352,12 @@ class DriverAttendanceTest extends TestCase
         $this->assertSame(30, $attendance->lateness_minutes);
     }
 
-    public function test_clock_in_at_or_before_07_45_wib_is_on_time(): void
+    public function test_clock_in_at_or_before_08_00_wib_is_on_time(): void
     {
         $driver = $this->driver();
 
-        // 07:25:00 WIB (sebelum 07:45 WIB -> tepat waktu)
-        Carbon::setTestNow(Carbon::parse('2026-11-16 07:25:00', 'Asia/Jakarta'));
+        // 07:45:00 WIB (sebelum 08:00 WIB -> tepat waktu)
+        Carbon::setTestNow(Carbon::parse('2026-11-16 07:45:00', 'Asia/Jakarta'));
 
         $response = $this->actingAs($driver->user)->post(route('driver.attendance.clock-in'), [
             'photo' => $this->selfie(),

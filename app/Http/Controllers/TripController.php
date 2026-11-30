@@ -360,7 +360,9 @@ class TripController extends Controller
                 'loading_approved_at' => $trip->loading_approved_at?->toIso8601String(),
                 'can_loading_approval' => $trip->loading_approval_status === TripRequest::LOADING_PENDING,
                 'can_submit_completion' => $this->canSubmitCompletion($trip, $user),
+                'assigned_driver_id' => $trip->assigned_driver_id,
                 'assigned_driver_ids' => $trip->assignments->pluck('driver_id')->values()->all(),
+                // Riwayat seluruh penugasan driver (utama + pengganti).
                 'assignments' => $trip->assignments->map(fn ($a) => [
                     'id' => $a->id,
                     'driver_id' => $a->driver_id,
@@ -368,6 +370,9 @@ class TripController extends Controller
                     'driver_response' => $a->driver_response,
                     'driver_name' => $a->driver?->user?->name,
                     'vehicle_id' => $a->vehicle_id,
+                    'driver_rejection_reason' => $a->driver_rejection_reason,
+                    'assigned_at' => $a->assigned_at?->toIso8601String(),
+                    'assigned_by' => $a->assigner?->name,
                 ])->values()->all(),
                 'requestor' => $trip->requestor ? [
                     'id' => $trip->requestor->id,
@@ -560,6 +565,31 @@ class TripController extends Controller
         $message = (new DriverAssigned($trip))->toWhatsApp($trip->driver?->user);
 
         return $whatsApp->buildWaLink($number, $message);
+    }
+
+    /**
+     * Ganti driver pada Trip Request yang sama (Reassign Driver).
+     * Dipakai setelah driver menolak penugasan — trip ID tidak berubah.
+     */
+    public function reassignDriver(Request $request, TripRequest $trip): RedirectResponse
+    {
+        $this->authorize('assignDriver', $trip);
+        $request->validate([
+            'driver_id' => 'required|integer|exists:drivers,id',
+            'vehicle_id' => 'required|integer|exists:vehicles,id',
+        ]);
+        try {
+            $this->tripService->reassignDriver(
+                $trip,
+                Auth::user(),
+                (int) $request->input('driver_id'),
+                (int) $request->input('vehicle_id')
+            );
+
+            return back()->with('success', 'Driver pengganti berhasil ditugaskan. Notifikasi dikirim ke driver baru.');
+        } catch (\Exception $e) {
+            return back()->with('error', $e->getMessage());
+        }
     }
 
     public function driverResponse(DriverResponseRequestForm $request, TripRequest $trip): RedirectResponse

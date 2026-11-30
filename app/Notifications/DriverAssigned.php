@@ -43,6 +43,10 @@ class DriverAssigned extends Notification
 
     /**
      * Format waktu lokal tanpa konversi zona waktu.
+     *
+     * departure_time disimpan sebagai waktu lokal WIB (string), jadi
+     * diparse EKSPLISIT di Asia/Jakarta. Memanggil ->timezone('Asia/Jakarta')
+     * pada app.timezone=UTC menggeser jam +7 (bug 07:00 tampil 14:00).
      */
     protected function formatDeparture($value): string
     {
@@ -50,9 +54,8 @@ class DriverAssigned extends Notification
             return '-';
         }
 
-        return Carbon::parse($value)
-            ->timezone(config('app.timezone_display', 'Asia/Jakarta'))
-            ->format('d M Y H:i');
+        return Carbon::parse($value, 'Asia/Jakarta')
+            ->format('d M Y H.i').' WIB';
     }
 
     /**

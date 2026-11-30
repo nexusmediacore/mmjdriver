@@ -53,7 +53,11 @@ interface Trip {
         driver_response: string;
         driver_name: string | null;
         vehicle_id: number | null;
+        driver_rejection_reason?: string | null;
+        assigned_at?: string | null;
+        assigned_by?: string | null;
     }>;
+    assigned_driver_id?: number | null;
     requestor: { id: number; name: string; email: string } | null;
     department: { id: number; name: string; code: string } | null;
     driver: { id: number; name: string; license_number: string } | null;
@@ -117,9 +121,25 @@ function StatusBadge({ status }: { status: string }) {
         COMPLETED: 'bg-emerald-100 text-emerald-800',
         CANCELLED: 'bg-gray-100 text-gray-800',
     };
+    const labels: Record<string, string> = {
+        DRAFT: 'Draft',
+        SUBMITTED: 'Disubmit',
+        WAITING_APPROVAL: 'Menunggu Persetujuan',
+        APPROVED: 'Disetujui',
+        REJECTED: 'Ditolak',
+        WAITING_DRIVER: 'Menunggu Driver',
+        DRIVER_ASSIGNED: 'Menunggu Konfirmasi Driver',
+        DRIVER_ACCEPTED: 'Driver Menerima',
+        DRIVER_REJECTED: 'Menunggu Penggantian Driver',
+        READY_TO_DEPART: 'Siap Berangkat',
+        ON_TRIP: 'Sedang Perjalanan',
+        COMPLETION_SUBMITTED: 'Menunggu Persetujuan Selesai',
+        COMPLETED: 'Selesai',
+        CANCELLED: 'Dibatalkan',
+    };
     return (
         <span className={`inline-flex rounded-full px-3 py-1 text-sm font-medium ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
-            {status}
+            {labels[status] || status}
         </span>
     );
 }
@@ -146,6 +166,7 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
     const [showStartModal, setShowStartModal] = useState(false);
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [showAssignModal, setShowAssignModal] = useState(false);
+    const [showReassignModal, setShowReassignModal] = useState(false);
     const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
     const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
     // Driver pendukung loading (feature multi-driver Purchasing)
@@ -155,13 +176,22 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
 
     const formatDateTime = (value: string | null) => {
         if (!value) return null;
-        // Nilai waktu dari backend adalah waktu lokal (WIB) tanpa penanda
-        // zona. Normalisasi spasi ke 'T' agar selalu diparse sebagai waktu
-        // LOKAL browser — bukan UTC — sehingga jam tidak bergeser.
-        const normalized = value.includes('T') ? value : value.replace(' ', 'T');
-        return new Date(normalized).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+        // Nilai waktu dari backend adalah waktu lokal (WIB) TANPA penanda
+        // zona. JANGAN memparse dengan new Date() biasa: browser bisa
+        // menganggapnya UTC dan menggeser jam. Parse komponen tanggal/jam
+        // apa adanya dan tampilkan persis seperti yang disimpan di database
+        // (Asia/Jakarta, WIB) — konsisten dengan isi pesan WhatsApp.
+        const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+        if (!match) return value;
+        const [, y, mo, d, h, mi] = match;
+        return `${d}/${mo}/${y} ${h}.${mi} WIB`;
     };
 
+    // Penggantian driver: hanya tampil saat diperlukan (driver menolak / menunggu driver)
+    const canReassign =
+        ['SUPERADMIN', 'ADMIN'].includes(role || '') &&
+        ['DRIVER_REJECTED', 'WAITING_DRIVER'].includes(trip.status) &&
+        !['CARGO_PICKUP'].includes(trip.request_type);
     const isDraft = trip.status === 'DRAFT';
     const canSubmit = isDraft && ['SUPERADMIN', 'ADMIN'].includes(role || '');
     const canApprove = trip.status === 'WAITING_APPROVAL' && ['SUPERADMIN', 'ADMIN', 'APPROVER'].includes(role || '');
@@ -252,7 +282,14 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
                                         </>
                                     )}
                                     <InfoRow label="Keperluan" value={trip.purpose} />
-                                    <InfoRow label="Tanggal Perjalanan" value={trip.trip_date ? new Date(`${trip.trip_date}T00:00:00`).toLocaleDateString('id-ID', { dateStyle: 'full' }) : null} />
+                                    <InfoRow
+                                        label="Tanggal Perjalanan"
+                                        value={
+                                            trip.trip_date
+                                                ? trip.trip_date.split('-').reverse().join('/')
+                                                : null
+                                        }
+                                    />
                                     <InfoRow label="Jam Berangkat" value={formatDateTime(trip.departure_time)} />
                                     {trip.actual_return_time ? (
                                         <InfoRow
@@ -419,16 +456,30 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
 
                             {trip.assignments.length > 0 && (
                                 <div className="rounded-lg bg-white p-6 shadow">
-                                    <h3 className="mb-4 text-lg font-semibold text-gray-900">Driver Penugasan</h3>
+                                    <h3 className="mb-4 text-lg font-semibold text-gray-900">Riwayat Penugasan Driver</h3>
                                     <ul className="space-y-2">
                                         {trip.assignments.map((a) => (
-                                            <li key={a.id} className="flex items-center justify-between gap-2 rounded-md border border-gray-100 px-3 py-2">
-                                                <div className="min-w-0">
+                                            <li key={a.id} className="rounded-md border border-gray-100 px-3 py-2">
+                                                <div className="flex items-center justify-between gap-2">
                                                     <p className="truncate text-sm font-medium text-gray-900">{a.driver_name ?? '-'}</p>
-                                                    <p className="text-xs text-gray-500">
-                                                        {a.role === 'MAIN' ? 'Driver Utama' : 'Pendukung Loading'} • {a.driver_response}
-                                                    </p>
+                                                    <span className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                                                        a.driver_response === 'ACCEPTED'
+                                                            ? 'bg-green-100 text-green-800'
+                                                            : a.driver_response === 'REJECTED'
+                                                                ? 'bg-red-100 text-red-800'
+                                                                : 'bg-blue-100 text-blue-800'
+                                                    }`}>
+                                                        {a.driver_response === 'PENDING' ? 'Menunggu Konfirmasi' : a.driver_response === 'ACCEPTED' ? 'Diterima' : 'Ditolak'}
+                                                    </span>
                                                 </div>
+                                                <p className="mt-1 text-xs text-gray-500">
+                                                    {a.role === 'MAIN' ? 'Driver Utama' : 'Pendukung Loading'}
+                                                    {a.assigned_at && ` • Ditugaskan ${formatDateTime(a.assigned_at)}`}
+                                                    {a.assigned_by && ` oleh ${a.assigned_by}`}
+                                                </p>
+                                                {a.driver_rejection_reason && (
+                                                    <p className="mt-1 text-xs text-red-600">Alasan tolak: {a.driver_rejection_reason}</p>
+                                                )}
                                             </li>
                                         ))}
                                     </ul>
@@ -511,6 +562,19 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
                                             className="w-full rounded-md bg-[#2563EB] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4ED8]"
                                         >
                                             Assign Driver &amp; Kendaraan
+                                        </button>
+                                    )}
+
+                                    {canReassign && (
+                                        <button
+                                            onClick={() => {
+                                                setSelectedDriverId(null);
+                                                setSelectedVehicleId(null);
+                                                setShowReassignModal(true);
+                                            }}
+                                            className="w-full rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
+                                        >
+                                            Ganti Driver
                                         </button>
                                     )}
 
@@ -820,6 +884,85 @@ export default function TripsShow({ trip, drivers, vehicles }: Props) {
                             className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500"
                             placeholder="Masukkan alasan penolakan"
                         />
+                    </ConfirmDialog>
+
+                    <ConfirmDialog
+                        open={showReassignModal}
+                        onClose={() => setShowReassignModal(false)}
+                        title="Ganti Driver (Reassign)"
+                        confirmLabel="Tugaskan Driver Baru"
+                        onConfirm={() => {
+                            if (selectedDriverId && selectedVehicleId) {
+                                router.post(
+                                    route('trips.reassign-driver', trip.id),
+                                    {
+                                        driver_id: selectedDriverId,
+                                        vehicle_id: selectedVehicleId,
+                                    },
+                                    {
+                                        preserveScroll: true,
+                                        onSuccess: () => setShowReassignModal(false),
+                                    }
+                                );
+                            }
+                        }}
+                    >
+                        <p className="mb-4 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                            Trip Request tetap memakai ID yang sama ({trip.trip_number}). Riwayat penugasan driver lama
+                            tetap tersimpan. Driver baru akan menerima notifikasi penugasan.
+                        </p>
+                        <div className="space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Driver Pengganti</label>
+                                <select
+                                    value={selectedDriverId ?? ''}
+                                    onChange={(e) => {
+                                        setSelectedDriverId(e.target.value ? Number(e.target.value) : null);
+                                        setSelectedVehicleId(null);
+                                    }}
+                                    className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500"
+                                >
+                                    <option value="">Pilih Driver</option>
+                                    {drivers
+                                        // Driver yang menolak / sedang tidak bekerja tidak ditampilkan.
+                                        .filter(
+                                            (d) =>
+                                                !['SICK', 'LEAVE', 'OFF_DUTY', 'UNAVAILABLE', 'ON_TRIP'].includes(d.status) &&
+                                                d.id !== trip.assigned_driver_id
+                                        )
+                                        .map((d) => (
+                                            <option key={d.id} value={d.id}>
+                                                {d.name} ({d.license_number}) — {d.status}
+                                            </option>
+                                        ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Kendaraan</label>
+                                <select
+                                    value={selectedVehicleId ?? ''}
+                                    onChange={(e) => setSelectedVehicleId(e.target.value ? Number(e.target.value) : null)}
+                                    className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500"
+                                    disabled={!selectedDriverId}
+                                >
+                                    <option value="">Pilih Kendaraan</option>
+                                    {selectedDriverId &&
+                                        vehicles
+                                            .filter((v) => {
+                                                const driver = drivers.find((d) => d.id === selectedDriverId);
+                                                return (
+                                                    driver?.allowed_vehicle_ids.includes(v.id) &&
+                                                    ['AVAILABLE', 'ASSIGNED'].includes(v.status)
+                                                );
+                                            })
+                                            .map((v) => (
+                                                <option key={v.id} value={v.id}>
+                                                    {v.brand} {v.model} ({v.plate_number})
+                                                </option>
+                                            ))}
+                                </select>
+                            </div>
+                        </div>
                     </ConfirmDialog>
 
                     <ConfirmDialog

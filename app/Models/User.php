@@ -39,6 +39,22 @@ class User extends Authenticatable
         return $this->belongsTo(Department::class);
     }
 
+    /**
+     * Subscription Web Push per browser/perangkat milik user ini.
+     */
+    public function pushSubscriptions()
+    {
+        return $this->hasMany(PushSubscription::class);
+    }
+
+    /**
+     * Subscription Web Push yang masih aktif.
+     */
+    public function activePushSubscriptions()
+    {
+        return $this->pushSubscriptions()->where('is_active', true);
+    }
+
     public function driver()
     {
         return $this->hasOne(Driver::class);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import PageHeader from '@/Components/UI/PageHeader';
@@ -60,6 +60,16 @@ export default function DriverDashboard({
     const s = stats ?? { assigned_trips: 0, active_trip: false, completed_trips: 0 };
     const [completeNotes, setCompleteNotes] = useState('');
     const [showComplete, setShowComplete] = useState(false);
+
+    // Auto-refresh tugas aktif: polling ringan setiap 20 detik. Dashboard
+    // diperbarui otomatis ketika Superadmin assign/mengganti driver, driver
+    // menerima/menolak, atau perjalanan selesai — tanpa reload halaman.
+    useEffect(() => {
+        const interval = setInterval(() => {
+            router.reload({ only: ['stats', 'assignments', 'active_task', 'next_task', 'attendance_today'] });
+        }, 20000);
+        return () => clearInterval(interval);
+    }, []);
 
     const submitCompletion = () => {
         if (!active_task) return;
